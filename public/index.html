@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AarogyaRx - Medicine Inventory & Expiry Tracker</title>
+  <!-- Google Fonts: Inter and Outfit -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Custom CSS -->
+  <link rel="stylesheet" href="app.css">
+</head>
+<body class="dark-mode">
+  <div class="app-container">
+    
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar">
+      <div class="logo-area">
+        <i class="fa-solid fa-prescription-bottle-medical logo-icon"></i>
+        <h2>Aarogya<span>Rx</span></h2>
+      </div>
+      <nav class="nav-menu">
+        <a href="#" class="nav-item active" data-tab="dashboard">
+          <i class="fa-solid fa-chart-pie"></i> Dashboard
+        </a>
+        <a href="#" class="nav-item" data-tab="medicines">
+          <i class="fa-solid fa-tablets"></i> Medicines & Stock
+        </a>
+        <a href="#" class="nav-item" data-tab="history">
+          <i class="fa-solid fa-clock-rotate-left"></i> Batch History
+        </a>
+        <a href="#" class="nav-item" data-tab="transactions">
+          <i class="fa-solid fa-arrow-right-arrow-left"></i> Transactions
+        </a>
+        <a href="#" class="nav-item" data-tab="suppliers">
+          <i class="fa-solid fa-truck-field"></i> Suppliers & Staff
+        </a>
+        <a href="#" class="nav-item" data-tab="sql-console">
+          <i class="fa-solid fa-terminal"></i> Live SQL Console
+        </a>
+      </nav>
+      <div class="sidebar-footer">
+        <div class="user-badge">
+          <img src="https://ui-avatars.com/api/?name=Aneesh+Kumar&background=0d9488&color=fff&bold=true" alt="Avatar">
+          <div class="user-info">
+            <h4>Dr. Aneesh Kumar</h4>
+            <p>Chief Pharmacist</p>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="main-content">
+      
+      <!-- Top Header -->
+      <header class="top-bar">
+        <div class="header-title">
+          <h1 id="tab-title">Dashboard</h1>
+          <p id="tab-subtitle">Welcome back, Dr. Aneesh. Here is your pharmacy status.</p>
+        </div>
+        <div class="header-actions">
+          <div class="system-status">
+            <span class="status-indicator online"></span>
+            <span>DBMS triggers active</span>
+          </div>
+          <button id="scan-expiry-btn" class="btn btn-secondary">
+            <i class="fa-solid fa-rotate"></i> Scan Expiry
+          </button>
+        </div>
+      </header>
+
+      <!-- TAB Content: Dashboard -->
+      <section id="tab-content-dashboard" class="tab-pane active">
+        <!-- Stat Cards -->
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="card-icon val"><i class="fa-solid fa-circle-dollar-to-slot"></i></div>
+            <div class="card-data">
+              <span class="card-label">Active Stock Value</span>
+              <h3 id="stat-stock-value">₹0.00</h3>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="card-icon expired"><i class="fa-solid fa-calendar-times"></i></div>
+            <div class="card-data">
+              <span class="card-label">Expired Batches</span>
+              <h3 id="stat-expired-count">0</h3>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="card-icon low"><i class="fa-solid fa-triangle-exclamation"></i></div>
+            <div class="card-data">
+              <span class="card-label">Low Stock Batches</span>
+              <h3 id="stat-low-stock">0</h3>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="card-icon meds"><i class="fa-solid fa-capsules"></i></div>
+            <div class="card-data">
+              <span class="card-label">Total Medicines</span>
+              <h3 id="stat-medicines">0</h3>
+            </div>
+          </div>
+        </div>
+
+        <div class="dashboard-body">
+          <!-- Charts Section -->
+          <div class="charts-column">
+            <div class="card chart-card">
+              <h3><i class="fa-solid fa-chart-simple"></i> Monthly Sales & Procurement</h3>
+              <div class="chart-container">
+                <canvas id="financialChart"></canvas>
+              </div>
+            </div>
+            
+            <div class="charts-row-sub">
+              <div class="card chart-card-half">
+                <h3><i class="fa-solid fa-clock"></i> Expiry Schedule</h3>
+                <div class="chart-container-small">
+                  <canvas id="expiryChart"></canvas>
+                </div>
+              </div>
+              <div class="card chart-card-half">
+                <h3><i class="fa-solid fa-chart-pie"></i> Categories</h3>
+                <div class="chart-container-small">
+                  <canvas id="categoryChart"></canvas>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Active Alerts List -->
+          <div class="alerts-column">
+            <div class="card alerts-card">
+              <div class="card-header-flex">
+                <h3><i class="fa-solid fa-bell-exclamation"></i> System Alerts</h3>
+                <span class="alert-badge-count" id="alert-count">0</span>
+              </div>
+              <div class="alerts-list" id="dashboard-alerts-list">
+                <!-- Loaded Dynamically -->
+                <div class="empty-placeholder">
+                  <i class="fa-solid fa-check-circle"></i>
+                  <p>All stock is healthy. No active alerts.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB Content: Medicines & Stock -->
+      <section id="tab-content-medicines" class="tab-pane">
+        <div class="section-actions-bar">
+          <div class="search-box">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="text" id="med-search" placeholder="Search medicines by name or category...">
+          </div>
+          <div class="buttons-row">
+            <button class="btn btn-primary" onclick="openModal('modal-add-medicine')">
+              <i class="fa-solid fa-plus"></i> New Medicine
+            </button>
+            <button class="btn btn-accent" onclick="openModal('modal-add-batch')">
+              <i class="fa-solid fa-plus-square"></i> Add Stock Batch
+            </button>
+          </div>
+        </div>
+
+        <div class="card list-card">
+          <table class="data-table" id="meds-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Medicine Name</th>
+                <th>Category</th>
+                <th>Selling Price</th>
+                <th>Supplier</th>
+                <th>Total Stock Qty</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <!-- Dynamic content -->
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Section: Selected Medicine Batches Detailed Grid -->
+        <div class="detail-section-container" id="batches-detail-section" style="display: none;">
+          <div class="card-header-flex">
+            <h3>Active Batches for: <span id="selected-med-name" class="highlight-text">Medicine</span></h3>
+            <button class="btn btn-close-sub" onclick="closeBatchesDetail()"><i class="fa-solid fa-xmark"></i> Close Details</button>
+          </div>
+          <div class="card detail-list-card">
+            <table class="data-table" id="batches-table">
+              <thead>
+                <tr>
+                  <th>Batch ID</th>
+                  <th>Batch Number</th>
+                  <th>Mfg. Date</th>
+                  <th>Expiry Date</th>
+                  <th>Quantity</th>
+                  <th>Status</th>
+                  <th>Purchase ID</th>
+                  <th>Archival</th>
+                </tr>
+              </thead>
+              <tbody>
+                <!-- Dynamic content -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB Content: Batch History -->
+      <section id="tab-content-history" class="tab-pane">
+        <div class="section-actions-bar">
+          <div class="search-box">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="text" id="history-search" placeholder="Search history by batch or reason...">
+          </div>
+          <button class="btn btn-accent" onclick="openModal('modal-manual-archive')">
+            <i class="fa-solid fa-box-archive"></i> Archive Stock
+          </button>
+        </div>
+        
+        <div class="card list-card">
+          <table class="data-table" id="history-table">
+            <thead>
+              <tr>
+                <th>History ID</th>
+                <th>Batch ID</th>
+                <th>Medicine</th>
+                <th>Batch Number</th>
+                <th>Expiry Date</th>
+                <th>Archived Qty</th>
+                <th>Archived Date</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              <!-- Dynamic Content -->
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB Content: Transactions -->
+      <section id="tab-content-transactions" class="tab-pane">
+        <div class="transactions-layout">
+          <!-- Column 1: Transaction Panel -->
+          <div class="trans-forms-column">
+            <!-- SALE TRANSACTION -->
+            <div class="card trans-card">
+              <div class="card-header">
+                <h3><i class="fa-solid fa-cart-shopping"></i> Process Sale</h3>
+              </div>
+              <form id="sale-form" class="form-container">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>Select Medicine</label>
+                    <select id="sale-med-select" required>
+                      <option value="">-- Choose Medicine --</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>Select Batch (Stock Available)</label>
+                    <select id="sale-batch-select" required disabled>
+                      <option value="">-- Choose Batch --</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>Unit Price</label>
+                    <input type="number" id="sale-price" readonly placeholder="0.00">
+                  </div>
+                  <div class="form-group">
+                    <label>Quantity</label>
+                    <input type="number" id="sale-qty" min="1" required placeholder="Enter qty">
+                  </div>
+                </div>
+                <button type="button" id="add-to-cart-btn" class="btn btn-primary btn-full">
+                  <i class="fa-solid fa-plus"></i> Add Item
+                </button>
+              </form>
+
+              <!-- Sale Cart list -->
+              <div class="cart-section mt-4">
+                <h4>Sale Cart</h4>
+                <div class="cart-table-wrapper">
+                  <table class="data-table-simple" id="cart-table">
+                    <thead>
+                      <tr>
+                        <th>Item (Batch)</th>
+                        <th>Qty</th>
+                        <th>Price</th>
+                        <th>Subtotal</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <!-- Cart items -->
+                    </tbody>
+                  </table>
+                </div>
+                <div class="cart-total-footer">
+                  <span>Grand Total:</span>
+                  <strong id="cart-total-val">₹0.00</strong>
+                </div>
+                <button type="button" id="complete-sale-btn" class="btn btn-accent btn-full mt-3" disabled>
+                  <i class="fa-solid fa-circle-check"></i> Complete & Record Sale
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Column 2: Transaction History -->
+          <div class="trans-history-column">
+            <div class="card history-subcard">
+              <h3><i class="fa-solid fa-file-invoice-dollar"></i> Recent Sales Receipts</h3>
+              <div class="receipts-list-wrapper">
+                <table class="data-table" id="sales-list-table">
+                  <thead>
+                    <tr>
+                      <th>Sale ID</th>
+                      <th>Date</th>
+                      <th>Items Sold</th>
+                      <th>Total Amt</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <!-- Sales items -->
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card history-subcard mt-4">
+              <h3><i class="fa-solid fa-receipt"></i> Recent Purchase Orders</h3>
+              <div class="receipts-list-wrapper">
+                <table class="data-table" id="purchases-list-table">
+                  <thead>
+                    <tr>
+                      <th>PO ID</th>
+                      <th>Date</th>
+                      <th>Supplier</th>
+                      <th>Purchased Items</th>
+                      <th>Total Cost</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <!-- Purchase items -->
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB Content: Suppliers & Staff -->
+      <section id="tab-content-suppliers" class="tab-pane">
+        <div class="double-column-grid">
+          <!-- Column 1: Supplier Panel -->
+          <div class="card split-card">
+            <div class="card-header-flex">
+              <h3><i class="fa-solid fa-truck-field"></i> Supplier Registry</h3>
+              <button class="btn btn-primary btn-sm" onclick="openModal('modal-add-supplier')">
+                <i class="fa-solid fa-plus"></i> Add Supplier
+              </button>
+            </div>
+            <div class="table-scroller">
+              <table class="data-table" id="suppliers-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Supplier Name</th>
+                    <th>Contact</th>
+                    <th>Email</th>
+                    <th>Address</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <!-- Supplier list -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Column 2: Staff Panel -->
+          <div class="card split-card">
+            <div class="card-header-flex">
+              <h3><i class="fa-solid fa-user-tie"></i> Pharmacy Staff</h3>
+              <button class="btn btn-primary btn-sm" onclick="openModal('modal-add-staff')">
+                <i class="fa-solid fa-plus"></i> Add Staff
+              </button>
+            </div>
+            <div class="table-scroller">
+              <table class="data-table" id="staff-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Staff Name</th>
+                    <th>Role</th>
+                    <th>Phone</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <!-- Staff list -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB Content: Live SQL Console -->
+      <section id="tab-content-sql-console" class="tab-pane">
+        <div class="sql-console-layout">
+          <!-- Write Query Area -->
+          <div class="sql-input-area">
+            <div class="card sql-editor-card">
+              <div class="card-header-flex">
+                <h3><i class="fa-solid fa-terminal"></i> SQL Query Input</h3>
+                <span class="badge badge-accent">Direct SQLite Sandbox</span>
+              </div>
+              <div class="sql-help-pills">
+                <strong>Quick Commands:</strong>
+                <button class="sql-pill" data-query="SELECT * FROM BATCH WHERE Stock_Status = 'Low Stock';">Select Low Stock</button>
+                <button class="sql-pill" data-query="SELECT * FROM ALERT WHERE Status = 'Pending';">Select Pending Alerts</button>
+                <button class="sql-pill" data-query="SELECT Medicine_Name, Batch_Number, Expiry_Date, Quantity FROM BATCH JOIN MEDICINE ON BATCH.Medicine_ID = MEDICINE.Medicine_ID ORDER BY Expiry_Date ASC;">Active Batches & Meds</button>
+                <button class="sql-pill" data-query="SELECT Reason, COUNT(*), SUM(Quantity) FROM BATCH_HISTORY GROUP BY Reason;">Archived Summary</button>
+              </div>
+              <textarea id="sql-query-input" placeholder="SELECT * FROM MEDICINE;"></textarea>
+              <div class="editor-buttons">
+                <button class="btn btn-secondary" onclick="clearConsole()"><i class="fa-solid fa-eraser"></i> Clear</button>
+                <button class="btn btn-accent" onclick="runConsoleQuery()"><i class="fa-solid fa-play"></i> Run Query</button>
+              </div>
+            </div>
+
+            <!-- Console Result Card -->
+            <div class="card sql-results-card">
+              <h3><i class="fa-solid fa-table"></i> Query Results</h3>
+              <div class="sql-results-output" id="console-results">
+                <div class="empty-placeholder">
+                  <i class="fa-solid fa-code"></i>
+                  <p>Execute an SQL query to see results in this panel.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- DB Schema Explorer -->
+          <div class="sql-schema-explorer">
+            <div class="card schema-card">
+              <h3><i class="fa-solid fa-sitemap"></i> Schema Explorer</h3>
+              <div class="schema-tree">
+                
+                <div class="schema-table-item">
+                  <div class="table-name"><i class="fa-solid fa-table"></i> SUPPLIER</div>
+                  <ul class="column-list">
+                    <li><span class="pk">Supplier_ID</span> (INTEGER)</li>
+                    <li>Supplier_Name (TEXT)</li>
+                    <li>Contact_Number (TEXT)</li>
+                    <li>Address (TEXT)</li>
+                    <li>Email (TEXT)</li>
+                  </ul>
+                </div>
+
+                <div class="schema-table-item">
+                  <div class="table-name"><i class="fa-solid fa-table"></i> MEDICINE</div>
+                  <ul class="column-list">
+                    <li><span class="pk">Medicine_ID</span> (INTEGER)</li>
+                    <li>Medicine_Name (TEXT)</li>
+                    <li>Category (TEXT)</li>
+                    <li>Price (REAL)</li>
+                    <li><span class="fk">Supplier_ID</span> (INTEGER)</li>
+                  </ul>
+                </div>
+
+                <div class="schema-table-item">
+                  <div class="table-name"><i class="fa-solid fa-table"></i> BATCH</div>
+                  <ul class="column-list">
+                    <li><span class="pk">Batch_ID</span> (INTEGER)</li>
+                    <li><span class="fk">Medicine_ID</span> (INTEGER)</li>
+                    <li>Batch_Number (TEXT)</li>
+                    <li>Manufacturing_Date (TEXT)</li>
+                    <li>Expiry_Date (TEXT)</li>
+                    <li>Quantity (INTEGER)</li>
+                    <li>Stock_Status (TEXT)</li>
+                    <li><span class="fk">Purchase_ID</span> (INTEGER)</li>
+                  </ul>
+                </div>
+
+                <div class="schema-table-item">
+                  <div class="table-name"><i class="fa-solid fa-table"></i> BATCH_HISTORY</div>
+                  <ul class="column-list">
+                    <li><span class="pk">History_ID</span> (INTEGER)</li>
+                    <li><span class="fk">Batch_ID</span> (INTEGER)</li>
+                    <li><span class="fk">Medicine_ID</span> (INTEGER)</li>
+                    <li>Batch_Number (TEXT)</li>
+                    <li>Manufacturing_Date (TEXT)</li>
+                    <li>Expiry_Date (TEXT)</li>
+                    <li>Quantity (INTEGER)</li>
+                    <li>Removed_Date (TEXT)</li>
+                    <li>Reason (TEXT)</li>
+                  </ul>
+                </div>
+
+                <div class="schema-table-item">
+                  <div class="table-name"><i class="fa-solid fa-table"></i> ALERT</div>
+                  <ul class="column-list">
+                    <li><span class="pk">Alert_ID</span> (INTEGER)</li>
+                    <li><span class="fk">Batch_ID</span> (INTEGER)</li>
+                    <li>Alert_Date (TEXT)</li>
+                    <li>Alert_Message (TEXT)</li>
+                    <li>Status (TEXT)</li>
+                  </ul>
+                </div>
+
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+  </div>
+
+  <!-- ==========================================
+       MODAL DIALOGS
+       ========================================== -->
+  
+  <!-- Modal: Add Medicine -->
+  <div class="modal-overlay" id="modal-add-medicine">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-capsules"></i> Register New Medicine</h3>
+        <button class="btn-close-modal" onclick="closeModal('modal-add-medicine')"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form id="add-medicine-form" class="modal-form">
+        <div class="form-group">
+          <label>Medicine Name</label>
+          <input type="text" id="add-med-name" placeholder="e.g. Paracetamol 500mg" required>
+        </div>
+        <div class="form-group">
+          <label>Category</label>
+          <input type="text" id="add-med-cat" placeholder="e.g. Analgesic, Antibiotic" required>
+        </div>
+        <div class="form-group">
+          <label>Selling Price (₹)</label>
+          <input type="number" step="0.01" id="add-med-price" placeholder="150" required>
+        </div>
+        <div class="form-group">
+          <label>Supplier Assigned</label>
+          <select id="add-med-sup" required>
+            <option value="">-- Choose Supplier --</option>
+          </select>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-add-medicine')">Cancel</button>
+          <button type="submit" class="btn btn-accent">Register</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Add Batch -->
+  <div class="modal-overlay" id="modal-add-batch">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-boxes-stacked"></i> Add Stock Batch</h3>
+        <button class="btn-close-modal" onclick="closeModal('modal-add-batch')"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form id="add-batch-form" class="modal-form">
+        <div class="form-group">
+          <label>Associate Medicine</label>
+          <select id="add-batch-med" required>
+            <option value="">-- Select Medicine --</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Batch Number</label>
+          <input type="text" id="add-batch-num" placeholder="e.g. PARA-2026-B3" required>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Mfg. Date</label>
+            <input type="date" id="add-batch-mfg" required>
+          </div>
+          <div class="form-group">
+            <label>Expiry Date</label>
+            <input type="date" id="add-batch-exp" required>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Initial Quantity</label>
+            <input type="number" id="add-batch-qty" min="1" placeholder="100" required>
+          </div>
+          <div class="form-group">
+            <label>Cost / Purchase ID (Optional)</label>
+            <input type="number" id="add-batch-purchase" placeholder="e.g. 1">
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-add-batch')">Cancel</button>
+          <button type="submit" class="btn btn-accent">Add Batch</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Manual Archival -->
+  <div class="modal-overlay" id="modal-manual-archive">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-box-archive"></i> Archive Stock to History</h3>
+        <button class="btn-close-modal" onclick="closeModal('modal-manual-archive')"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form id="manual-archive-form" class="modal-form">
+        <div class="form-group">
+          <label>Select Medicine Batch</label>
+          <select id="archive-batch-select" required>
+            <option value="">-- Choose Batch --</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Quantity to Archive</label>
+          <input type="number" id="archive-qty" min="1" required placeholder="Quantity">
+          <span class="form-note" id="archive-available-note">Select a batch to see available stock.</span>
+        </div>
+        <div class="form-group">
+          <label>Reason for Archiving</label>
+          <select id="archive-reason" required>
+            <option value="Expired">Expired</option>
+            <option value="Damaged">Damaged</option>
+            <option value="Returned">Returned</option>
+          </select>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-manual-archive')">Cancel</button>
+          <button type="submit" class="btn btn-accent">Archive Stock</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Add Supplier -->
+  <div class="modal-overlay" id="modal-add-supplier">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-truck-field"></i> Add Supplier</h3>
+        <button class="btn-close-modal" onclick="closeModal('modal-add-supplier')"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form id="add-supplier-form" class="modal-form">
+        <div class="form-group">
+          <label>Supplier Name</label>
+          <input type="text" id="add-sup-name" placeholder="Apex Pharma Ltd" required>
+        </div>
+        <div class="form-group">
+          <label>Contact Number</label>
+          <input type="text" id="add-sup-phone" placeholder="+1-555-9000">
+        </div>
+        <div class="form-group">
+          <label>Email Address</label>
+          <input type="email" id="add-sup-email" placeholder="contact@supplier.com">
+        </div>
+        <div class="form-group">
+          <label>Office Address</label>
+          <input type="text" id="add-sup-address" placeholder="123 Supply Road, Phase 2">
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-add-supplier')">Cancel</button>
+          <button type="submit" class="btn btn-accent">Save Supplier</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Add Staff -->
+  <div class="modal-overlay" id="modal-add-staff">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-user-plus"></i> Add Pharmacy Staff</h3>
+        <button class="btn-close-modal" onclick="closeModal('modal-add-staff')"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form id="add-staff-form" class="modal-form">
+        <div class="form-group">
+          <label>Full Name</label>
+          <input type="text" id="add-staff-name" placeholder="John Doe" required>
+        </div>
+        <div class="form-group">
+          <label>Role</label>
+          <input type="text" id="add-staff-role" placeholder="e.g. Pharmacy Intern" required>
+        </div>
+        <div class="form-group">
+          <label>Phone Number</label>
+          <input type="text" id="add-staff-phone" placeholder="+1-555-1234">
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-add-staff')">Cancel</button>
+          <button type="submit" class="btn btn-accent">Save Employee</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast-notification" id="toast">
+    <div class="toast-content">
+      <i class="fa-solid fa-info-circle toast-icon"></i>
+      <span class="toast-message">Message details...</span>
+    </div>
+  </div>
+
+  <!-- Custom JavaScript -->
+  <script src="app.js"></script>
+</body>
+</html>
