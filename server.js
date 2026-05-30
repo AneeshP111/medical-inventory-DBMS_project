@@ -1,7 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
-const { db, dbReady } = require('./database');
+const { pool, dbReady } = require('./database');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -13,31 +13,19 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Helper: Run SQL query returning Promise
-const queryAll = (sql, params = []) => {
-  return new Promise((resolve, reject) => {
-    db.all(sql, params, (err, rows) => {
-      if (err) reject(err);
-      else resolve(rows);
-    });
-  });
+const queryAll = async (sql, params = []) => {
+  const res = await pool.query(sql, params);
+  return res.rows;
 };
 
-const queryGet = (sql, params = []) => {
-  return new Promise((resolve, reject) => {
-    db.get(sql, params, (err, row) => {
-      if (err) reject(err);
-      else resolve(row);
-    });
-  });
+const queryGet = async (sql, params = []) => {
+  const res = await pool.query(sql, params);
+  return res.rows[0];
 };
 
-const queryRun = (sql, params = []) => {
-  return new Promise((resolve, reject) => {
-    db.run(sql, params, function (err) {
-      if (err) reject(err);
-      else resolve(this);
-    });
-  });
+const queryRun = async (sql, params = []) => {
+  const res = await pool.query(sql, params);
+  return res;
 };
 
 // ==========================================
@@ -47,9 +35,10 @@ async function scanForExpiryAlerts() {
   console.log('Running startup database scan for expiring medicines...');
   try {
     const today = new Date().toISOString().split('T')[0];
-    // Find batches that are expired or expiring in <= 30 days and don't have pending alerts
+    
+    // Find batches that are active and not yet marked as Expired
     const checkQuery = `
-      SELECT b.Batch_ID, b.Batch_Number, b.Expiry_Date, m.Medicine_Name, b.Quantity
+      SELECT b.Batch_ID AS batch_id, b.Batch_Number AS batch_number, b.Expiry_Date AS expiry_date, m.Medicine_Name AS medicine_name
       FROM BATCH b
       JOIN MEDICINE m ON b.Medicine_ID = m.Medicine_ID
       WHERE b.Quantity > 0 AND b.Stock_Status != 'Expired'
@@ -57,7 +46,7 @@ async function scanForExpiryAlerts() {
     const activeBatches = await queryAll(checkQuery);
 
     for (const batch of activeBatches) {
-      const expiry = new Date(batch.Expiry_Date);
+      const expiry = new Date(batch.expiry_date);
       const now = new Date();
       const diffTime = expiry - now;
       const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
@@ -65,33 +54,34 @@ async function scanForExpiryAlerts() {
       if (diffDays <= 0) {
         // Expired! Update stock status and insert alert if not exists
         await queryRun(
-          "UPDATE BATCH SET Stock_Status = 'Expired' WHERE Batch_ID = ?",
-          [batch.Batch_ID]
+          "UPDATE BATCH SET Stock_Status = 'Expired' WHERE Batch_ID = $1",
+          [batch.batch_id]
         );
-        const alertMsg = `Critical Alert: Batch ${batch.Batch_Number} of ${batch.Medicine_Name} has expired (Date: ${batch.Expiry_Date}).`;
+        const alertMsg = `Critical Alert: Batch ${batch.batch_number} of ${batch.medicine_name} has expired (Date: ${batch.expiry_date.toISOString().split('T')[0]}).`;
+        
         // Check if alert already exists
         const alertExists = await queryGet(
-          "SELECT * FROM ALERT WHERE Batch_ID = ? AND Alert_Message LIKE 'Critical Alert%'",
-          [batch.Batch_ID]
+          "SELECT * FROM ALERT WHERE Batch_ID = $1 AND Alert_Message LIKE 'Critical Alert%'",
+          [batch.batch_id]
         );
         if (!alertExists) {
           await queryRun(
-            "INSERT INTO ALERT (Batch_ID, Alert_Date, Alert_Message, Status) VALUES (?, ?, ?, 'Pending')",
-            [batch.Batch_ID, today, alertMsg]
+            "INSERT INTO ALERT (Batch_ID, Alert_Date, Alert_Message, Status) VALUES ($1, $2, $3, 'Pending')",
+            [batch.batch_id, today, alertMsg]
           );
           console.log(`Alert created: ${alertMsg}`);
         }
       } else if (diffDays <= 30) {
         // Expiring soon! Insert alert if not exists
-        const alertMsg = `Near Expiry Warning: Batch ${batch.Batch_Number} of ${batch.Medicine_Name} is expiring in ${diffDays} days (Date: ${batch.Expiry_Date}).`;
+        const alertMsg = `Near Expiry Warning: Batch ${batch.batch_number} of ${batch.medicine_name} is expiring in ${diffDays} days (Date: ${batch.expiry_date.toISOString().split('T')[0]}).`;
         const alertExists = await queryGet(
-          "SELECT * FROM ALERT WHERE Batch_ID = ? AND Alert_Message LIKE 'Near Expiry%'",
-          [batch.Batch_ID]
+          "SELECT * FROM ALERT WHERE Batch_ID = $1 AND Alert_Message LIKE 'Near Expiry%'",
+          [batch.batch_id]
         );
         if (!alertExists) {
           await queryRun(
-            "INSERT INTO ALERT (Batch_ID, Alert_Date, Alert_Message, Status) VALUES (?, ?, ?, 'Pending')",
-            [batch.Batch_ID, today, alertMsg]
+            "INSERT INTO ALERT (Batch_ID, Alert_Date, Alert_Message, Status) VALUES ($1, $2, $3, 'Pending')",
+            [batch.batch_id, today, alertMsg]
           );
           console.log(`Alert created: ${alertMsg}`);
         }
@@ -130,12 +120,12 @@ app.get('/api/dashboard/stats', async (req, res) => {
     `);
 
     res.json({
-      medicines: medCount.count,
-      suppliers: supCount.count,
-      staff: staffCount.count,
+      medicines: parseInt(medCount.count),
+      suppliers: parseInt(supCount.count),
+      staff: parseInt(staffCount.count),
       stockValue: parseFloat(stockVal.val || 0).toFixed(2),
-      lowStockCount: lowStockAlerts.count,
-      expiredCount: expiredAlerts.count
+      lowStockCount: parseInt(lowStockAlerts.count),
+      expiredCount: parseInt(expiredAlerts.count)
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -160,7 +150,7 @@ app.get('/api/dashboard/expiry-chart', async (req, res) => {
     const now = new Date();
 
     batches.forEach(b => {
-      const exp = new Date(b.Expiry_Date);
+      const exp = new Date(b.expiry_date);
       const diff = Math.ceil((exp - now) / (1000 * 60 * 60 * 24));
       if (diff <= 0) expired++;
       else if (diff <= 30) days30++;
@@ -183,15 +173,15 @@ app.get('/api/dashboard/expiry-chart', async (req, res) => {
 app.get('/api/dashboard/category-chart', async (req, res) => {
   try {
     const cats = await queryAll(`
-      SELECT m.Category, COUNT(*) as count, SUM(b.Quantity) as total_qty
+      SELECT m.Category AS category, COUNT(*) as count, SUM(b.Quantity) as total_qty
       FROM MEDICINE m
       LEFT JOIN BATCH b ON m.Medicine_ID = b.Medicine_ID
       GROUP BY m.Category
     `);
     res.json(cats.map(c => ({
-      category: c.Category || 'Uncategorized',
-      count: c.count,
-      quantity: c.total_qty || 0
+      category: c.category || 'Uncategorized',
+      count: parseInt(c.count),
+      quantity: parseInt(c.total_qty || 0)
     })));
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -203,7 +193,7 @@ app.get('/api/dashboard/financials-chart', async (req, res) => {
   try {
     // Sales grouped by date
     const sales = await queryAll(`
-      SELECT Sale_Date as date, SUM(Total_Amount) as amount 
+      SELECT Sale_Date AS date, SUM(Total_Amount) AS amount 
       FROM SALE 
       GROUP BY Sale_Date 
       ORDER BY Sale_Date ASC 
@@ -211,7 +201,7 @@ app.get('/api/dashboard/financials-chart', async (req, res) => {
     `);
     // Purchases grouped by date
     const purchases = await queryAll(`
-      SELECT Purchase_Date as date, SUM(Total_Amount) as amount 
+      SELECT Purchase_Date AS date, SUM(Total_Amount) AS amount 
       FROM PURCHASE 
       GROUP BY Purchase_Date 
       ORDER BY Purchase_Date ASC 
@@ -227,7 +217,12 @@ app.get('/api/dashboard/financials-chart', async (req, res) => {
 // --- Suppliers CRUD ---
 app.get('/api/suppliers', async (req, res) => {
   try {
-    const list = await queryAll('SELECT * FROM SUPPLIER ORDER BY Supplier_ID DESC');
+    const list = await queryAll(`
+      SELECT Supplier_ID AS "Supplier_ID", Supplier_Name AS "Supplier_Name", 
+             Contact_Number AS "Contact_Number", Address AS "Address", Email AS "Email" 
+      FROM SUPPLIER 
+      ORDER BY Supplier_ID DESC
+    `);
     res.json(list);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -238,11 +233,11 @@ app.post('/api/suppliers', async (req, res) => {
   const { name, phone, address, email } = req.body;
   if (!name) return res.status(400).json({ error: 'Supplier Name is required.' });
   try {
-    const result = await queryRun(
-      'INSERT INTO SUPPLIER (Supplier_Name, Contact_Number, Address, Email) VALUES (?, ?, ?, ?)',
+    const result = await queryGet(
+      'INSERT INTO SUPPLIER (Supplier_Name, Contact_Number, Address, Email) VALUES ($1, $2, $3, $4) RETURNING Supplier_ID;',
       [name, phone, address, email]
     );
-    res.json({ success: true, supplierId: result.lastID });
+    res.json({ success: true, supplierId: result.supplier_id });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -251,7 +246,12 @@ app.post('/api/suppliers', async (req, res) => {
 // --- Pharmacy Staff CRUD ---
 app.get('/api/staff', async (req, res) => {
   try {
-    const list = await queryAll('SELECT * FROM PHARMACY_STAFF ORDER BY Staff_ID DESC');
+    const list = await queryAll(`
+      SELECT Staff_ID AS "Staff_ID", Staff_Name AS "Staff_Name", 
+             Role AS "Role", Phone_Number AS "Phone_Number" 
+      FROM PHARMACY_STAFF 
+      ORDER BY Staff_ID DESC
+    `);
     res.json(list);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -262,11 +262,11 @@ app.post('/api/staff', async (req, res) => {
   const { name, role, phone } = req.body;
   if (!name) return res.status(400).json({ error: 'Staff Name is required.' });
   try {
-    const result = await queryRun(
-      'INSERT INTO PHARMACY_STAFF (Staff_Name, Role, Phone_Number) VALUES (?, ?, ?)',
+    const result = await queryGet(
+      'INSERT INTO PHARMACY_STAFF (Staff_Name, Role, Phone_Number) VALUES ($1, $2, $3) RETURNING Staff_ID;',
       [name, role, phone]
     );
-    res.json({ success: true, staffId: result.lastID });
+    res.json({ success: true, staffId: result.staff_id });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -276,11 +276,13 @@ app.post('/api/staff', async (req, res) => {
 app.get('/api/medicines', async (req, res) => {
   try {
     const list = await queryAll(`
-      SELECT m.*, s.Supplier_Name, SUM(b.Quantity) as Total_Stock
+      SELECT m.Medicine_ID AS "Medicine_ID", m.Medicine_Name AS "Medicine_Name", 
+             m.Category AS "Category", m.Price AS "Price", m.Supplier_ID AS "Supplier_ID", 
+             s.Supplier_Name AS "Supplier_Name", SUM(b.Quantity) AS "Total_Stock"
       FROM MEDICINE m
       LEFT JOIN SUPPLIER s ON m.Supplier_ID = s.Supplier_ID
       LEFT JOIN BATCH b ON m.Medicine_ID = b.Medicine_ID
-      GROUP BY m.Medicine_ID
+      GROUP BY m.Medicine_ID, s.Supplier_Name
       ORDER BY m.Medicine_ID DESC
     `);
     res.json(list);
@@ -293,11 +295,11 @@ app.post('/api/medicines', async (req, res) => {
   const { name, category, price, supplierId } = req.body;
   if (!name || !price) return res.status(400).json({ error: 'Medicine name and price are required.' });
   try {
-    const result = await queryRun(
-      'INSERT INTO MEDICINE (Medicine_Name, Category, Price, Supplier_ID) VALUES (?, ?, ?, ?)',
+    const result = await queryGet(
+      'INSERT INTO MEDICINE (Medicine_Name, Category, Price, Supplier_ID) VALUES ($1, $2, $3, $4) RETURNING Medicine_ID;',
       [name, category, parseFloat(price), supplierId ? parseInt(supplierId) : null]
     );
-    res.json({ success: true, medicineId: result.lastID });
+    res.json({ success: true, medicineId: result.medicine_id });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -307,7 +309,10 @@ app.post('/api/medicines', async (req, res) => {
 app.get('/api/batches', async (req, res) => {
   try {
     const list = await queryAll(`
-      SELECT b.*, m.Medicine_Name, m.Category, m.Price
+      SELECT b.Batch_ID AS "Batch_ID", b.Medicine_ID AS "Medicine_ID", b.Batch_Number AS "Batch_Number", 
+             b.Manufacturing_Date AS "Manufacturing_Date", b.Expiry_Date AS "Expiry_Date", 
+             b.Quantity AS "Quantity", b.Stock_Status AS "Stock_Status", b.Purchase_ID AS "Purchase_ID", 
+             m.Medicine_Name AS "Medicine_Name", m.Category AS "Category", m.Price AS "Price"
       FROM BATCH b
       JOIN MEDICINE m ON b.Medicine_ID = m.Medicine_ID
       ORDER BY b.Expiry_Date ASC
@@ -324,11 +329,11 @@ app.post('/api/batches', async (req, res) => {
     return res.status(400).json({ error: 'Medicine, Batch Number, Expiry Date, and Quantity are required.' });
   }
   try {
-    const result = await queryRun(
-      'INSERT INTO BATCH (Medicine_ID, Batch_Number, Manufacturing_Date, Expiry_Date, Quantity, Purchase_ID) VALUES (?, ?, ?, ?, ?, ?)',
-      [medicineId, batchNumber, manufacturingDate, expiryDate, quantity, purchaseId || null]
+    const result = await queryGet(
+      'INSERT INTO BATCH (Medicine_ID, Batch_Number, Manufacturing_Date, Expiry_Date, Quantity, Purchase_ID) VALUES ($1, $2, $3, $4, $5, $6) RETURNING Batch_ID;',
+      [medicineId, batchNumber, manufacturingDate || null, expiryDate, quantity, purchaseId || null]
     );
-    res.json({ success: true, batchId: result.lastID });
+    res.json({ success: true, batchId: result.batch_id });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -338,7 +343,10 @@ app.post('/api/batches', async (req, res) => {
 app.get('/api/batches/history', async (req, res) => {
   try {
     const history = await queryAll(`
-      SELECT h.*, m.Medicine_Name, m.Category
+      SELECT h.History_ID AS "History_ID", h.Batch_ID AS "Batch_ID", h.Medicine_ID AS "Medicine_ID", 
+             h.Batch_Number AS "Batch_Number", h.Manufacturing_Date AS "Manufacturing_Date", 
+             h.Expiry_Date AS "Expiry_Date", h.Quantity AS "Quantity", h.Removed_Date AS "Removed_Date", 
+             h.Reason AS "Reason", m.Medicine_Name AS "Medicine_Name", m.Category AS "Category"
       FROM BATCH_HISTORY h
       LEFT JOIN MEDICINE m ON h.Medicine_ID = m.Medicine_ID
       ORDER BY h.Removed_Date DESC
@@ -356,55 +364,57 @@ app.post('/api/batches/archive', async (req, res) => {
     return res.status(400).json({ error: 'Batch ID, Quantity, and Reason are required.' });
   }
 
+  const client = await pool.connect();
   try {
-    // Run inside SQLite Transaction
-    await queryRun('BEGIN TRANSACTION');
+    await client.query('BEGIN');
 
-    const batch = await queryGet('SELECT * FROM BATCH WHERE Batch_ID = ?', [batchId]);
+    const batch = (await client.query('SELECT * FROM BATCH WHERE Batch_ID = $1', [batchId])).rows[0];
     if (!batch) {
-      await queryRun('ROLLBACK');
+      await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Batch not found.' });
     }
 
-    if (batch.Quantity < quantity) {
-      await queryRun('ROLLBACK');
-      return res.status(400).json({ error: `Insufficient stock in batch. Available: ${batch.Quantity}` });
+    if (batch.quantity < quantity) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: `Insufficient stock in batch. Available: ${batch.quantity}` });
     }
 
     // 1. Log to Batch History
-    await queryRun(`
+    await client.query(`
       INSERT INTO BATCH_HISTORY (Batch_ID, Medicine_ID, Batch_Number, Manufacturing_Date, Expiry_Date, Quantity, Removed_Date, Reason)
-      VALUES (?, ?, ?, ?, ?, ?, date('now'), ?)
-    `, [batch.Batch_ID, batch.Medicine_ID, batch.Batch_Number, batch.Manufacturing_Date, batch.Expiry_Date, quantity, reason]);
+      VALUES ($1, $2, $3, $4, $5, $6, CURRENT_DATE, $7)
+    `, [batch.batch_id, batch.medicine_id, batch.batch_number, batch.manufacturing_date, batch.expiry_date, quantity, reason]);
 
     // 2. Reduce Batch Quantity
-    const newQty = batch.Quantity - quantity;
+    const newQty = batch.quantity - quantity;
     
     // Check if new quantity is 0, status should be updated
-    let newStatus = batch.Stock_Status;
+    let newStatus = batch.stock_status;
     if (newQty === 0) {
       newStatus = reason; // 'Expired', 'Damaged', or 'Returned'
     }
 
-    await queryRun(
-      'UPDATE BATCH SET Quantity = ?, Stock_Status = ? WHERE Batch_ID = ?',
+    await client.query(
+      'UPDATE BATCH SET Quantity = $1, Stock_Status = $2 WHERE Batch_ID = $3',
       [newQty, newStatus, batchId]
     );
 
     // 3. Insert specific alert for manual archival if Expired/Damaged
     if (reason === 'Expired' || reason === 'Damaged') {
-      const alertMsg = `Manual Archive: ${quantity} units of Batch ${batch.Batch_Number} archived. Reason: ${reason}.`;
-      await queryRun(
-        "INSERT INTO ALERT (Batch_ID, Alert_Date, Alert_Message, Status) VALUES (?, date('now'), ?, 'Resolved')",
+      const alertMsg = `Manual Archive: ${quantity} units of Batch ${batch.batch_number} archived. Reason: ${reason}.`;
+      await client.query(
+        "INSERT INTO ALERT (Batch_ID, Alert_Date, Alert_Message, Status) VALUES ($1, CURRENT_DATE, $2, 'Resolved')",
         [batchId, alertMsg]
       );
     }
 
-    await queryRun('COMMIT');
+    await client.query('COMMIT');
     res.json({ success: true, message: 'Stock successfully archived to history.' });
   } catch (err) {
-    await queryRun('ROLLBACK');
+    await client.query('ROLLBACK');
     res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -412,7 +422,9 @@ app.post('/api/batches/archive', async (req, res) => {
 app.get('/api/alerts', async (req, res) => {
   try {
     const list = await queryAll(`
-      SELECT a.*, b.Batch_Number, m.Medicine_Name, b.Expiry_Date, b.Quantity as Current_Quantity
+      SELECT a.Alert_ID AS "Alert_ID", a.Batch_ID AS "Batch_ID", a.Alert_Date AS "Alert_Date", 
+             a.Alert_Message AS "Alert_Message", a.Status AS "Status", b.Batch_Number AS "Batch_Number", 
+             m.Medicine_Name AS "Medicine_Name", b.Expiry_Date AS "Expiry_Date", b.Quantity as "Current_Quantity"
       FROM ALERT a
       LEFT JOIN BATCH b ON a.Batch_ID = b.Batch_ID
       LEFT JOIN MEDICINE m ON b.Medicine_ID = m.Medicine_ID
@@ -427,7 +439,7 @@ app.get('/api/alerts', async (req, res) => {
 app.post('/api/alerts/resolve/:id', async (req, res) => {
   const { id } = req.params;
   try {
-    await queryRun("UPDATE ALERT SET Status = 'Resolved' WHERE Alert_ID = ?", [id]);
+    await queryRun("UPDATE ALERT SET Status = 'Resolved' WHERE Alert_ID = $1", [id]);
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -451,8 +463,9 @@ app.post('/api/transactions/sale', async (req, res) => {
     return res.status(400).json({ error: 'No items in sale transaction.' });
   }
 
+  const client = await pool.connect();
   try {
-    await queryRun('BEGIN TRANSACTION');
+    await client.query('BEGIN');
 
     // Calculate total amount
     let totalAmount = 0;
@@ -461,46 +474,48 @@ app.post('/api/transactions/sale', async (req, res) => {
     }
 
     // 1. Insert Sale record
-    const saleResult = await queryRun(
-      "INSERT INTO SALE (Sale_Date, Total_Amount) VALUES (date('now'), ?)",
+    const saleResult = await client.query(
+      "INSERT INTO SALE (Sale_Date, Total_Amount) VALUES (CURRENT_DATE, $1) RETURNING Sale_ID;",
       [totalAmount]
     );
-    const saleId = saleResult.lastID;
+    const saleId = saleResult.rows[0].sale_id;
 
     // 2. Process each item
     for (const item of items) {
-      const batch = await queryGet('SELECT * FROM BATCH WHERE Batch_ID = ?', [item.batchId]);
+      const batch = (await client.query('SELECT * FROM BATCH WHERE Batch_ID = $1', [item.batchId])).rows[0];
       if (!batch) {
-        await queryRun('ROLLBACK');
+        await client.query('ROLLBACK');
         return res.status(404).json({ error: `Batch ID ${item.batchId} not found.` });
       }
 
-      if (batch.Quantity < item.quantity) {
-        await queryRun('ROLLBACK');
+      if (batch.quantity < item.quantity) {
+        await client.query('ROLLBACK');
         return res.status(400).json({ 
-          error: `Insufficient stock in Batch ${batch.Batch_Number} for ${batch.Batch_Number}. Available: ${batch.Quantity}, Requested: ${item.quantity}` 
+          error: `Insufficient stock in Batch ${batch.batch_number} for ${batch.batch_number}. Available: ${batch.quantity}, Requested: ${item.quantity}` 
         });
       }
 
       // Insert into SALE_ITEM
-      await queryRun(
-        'INSERT INTO SALE_ITEM (Sale_ID, Batch_ID, Quantity, Price) VALUES (?, ?, ?, ?)',
+      await client.query(
+        'INSERT INTO SALE_ITEM (Sale_ID, Batch_ID, Quantity, Price) VALUES ($1, $2, $3, $4)',
         [saleId, item.batchId, item.quantity, item.price]
       );
 
-      // Deduct quantity. The trg_archive_sold_out and trg_update_stock_status triggers will execute here!
-      const newQuantity = batch.Quantity - item.quantity;
-      await queryRun(
-        'UPDATE BATCH SET Quantity = ? WHERE Batch_ID = ?',
+      // Deduct quantity. The database triggers will execute here!
+      const newQuantity = batch.quantity - item.quantity;
+      await client.query(
+        'UPDATE BATCH SET Quantity = $1 WHERE Batch_ID = $2',
         [newQuantity, item.batchId]
       );
     }
 
-    await queryRun('COMMIT');
+    await client.query('COMMIT');
     res.json({ success: true, saleId, totalAmount });
   } catch (err) {
-    await queryRun('ROLLBACK');
+    await client.query('ROLLBACK');
     res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -511,8 +526,9 @@ app.post('/api/transactions/purchase', async (req, res) => {
     return res.status(400).json({ error: 'Supplier and purchase items are required.' });
   }
 
+  const client = await pool.connect();
   try {
-    await queryRun('BEGIN TRANSACTION');
+    await client.query('BEGIN');
 
     // Calculate total amount
     let totalAmount = 0;
@@ -521,25 +537,27 @@ app.post('/api/transactions/purchase', async (req, res) => {
     }
 
     // 1. Log Purchase
-    const purchaseResult = await queryRun(
-      "INSERT INTO PURCHASE (Supplier_ID, Purchase_Date, Total_Amount) VALUES (?, date('now'), ?)",
+    const purchaseResult = await client.query(
+      "INSERT INTO PURCHASE (Supplier_ID, Purchase_Date, Total_Amount) VALUES ($1, CURRENT_DATE, $2) RETURNING Purchase_ID;",
       [supplierId, totalAmount]
     );
-    const purchaseId = purchaseResult.lastID;
+    const purchaseId = purchaseResult.rows[0].purchase_id;
 
     // 2. Add as new batches
     for (const item of items) {
-      await queryRun(
-        'INSERT INTO BATCH (Medicine_ID, Batch_Number, Manufacturing_Date, Expiry_Date, Quantity, Purchase_ID) VALUES (?, ?, ?, ?, ?, ?)',
-        [item.medicineId, item.batchNumber, item.manufacturingDate, item.expiryDate, item.quantity, purchaseId]
+      await client.query(
+        'INSERT INTO BATCH (Medicine_ID, Batch_Number, Manufacturing_Date, Expiry_Date, Quantity, Purchase_ID) VALUES ($1, $2, $3, $4, $5, $6)',
+        [item.medicineId, item.batchNumber, item.manufacturingDate || null, item.expiryDate, item.quantity, purchaseId]
       );
     }
 
-    await queryRun('COMMIT');
+    await client.query('COMMIT');
     res.json({ success: true, purchaseId, totalAmount });
   } catch (err) {
-    await queryRun('ROLLBACK');
+    await client.query('ROLLBACK');
     res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -547,8 +565,8 @@ app.post('/api/transactions/purchase', async (req, res) => {
 app.get('/api/transactions/sales-list', async (req, res) => {
   try {
     const list = await queryAll(`
-      SELECT s.Sale_ID, s.Sale_Date, s.Total_Amount, 
-             GROUP_CONCAT(m.Medicine_Name || ' (' || si.Quantity || ')', ', ') as items_summary
+      SELECT s.Sale_ID AS "Sale_ID", s.Sale_Date AS "Sale_Date", s.Total_Amount AS "Total_Amount", 
+             STRING_AGG(m.Medicine_Name || ' (' || si.Quantity || ')', ', ') AS "items_summary"
       FROM SALE s
       JOIN SALE_ITEM si ON s.Sale_ID = si.Sale_ID
       JOIN BATCH b ON si.Batch_ID = b.Batch_ID
@@ -565,13 +583,13 @@ app.get('/api/transactions/sales-list', async (req, res) => {
 app.get('/api/transactions/purchases-list', async (req, res) => {
   try {
     const list = await queryAll(`
-      SELECT p.Purchase_ID, p.Purchase_Date, p.Total_Amount, s.Supplier_Name,
-             GROUP_CONCAT(m.Medicine_Name || ' (' || b.Quantity || ')', ', ') as items_summary
+      SELECT p.Purchase_ID AS "Purchase_ID", p.Purchase_Date AS "Purchase_Date", p.Total_Amount AS "Total_Amount", s.Supplier_Name AS "Supplier_Name",
+             STRING_AGG(m.Medicine_Name || ' (' || b.Quantity || ')', ', ') AS "items_summary"
       FROM PURCHASE p
       JOIN SUPPLIER s ON p.Supplier_ID = s.Supplier_ID
       JOIN BATCH b ON p.Purchase_ID = b.Purchase_ID
       JOIN MEDICINE m ON b.Medicine_ID = m.Medicine_ID
-      GROUP BY p.Purchase_ID
+      GROUP BY p.Purchase_ID, s.Supplier_Name
       ORDER BY p.Purchase_ID DESC
     `);
     res.json(list);
@@ -590,20 +608,19 @@ app.post('/api/console/query', async (req, res) => {
   const queryTrimmed = query.trim().toUpperCase();
 
   try {
-    if (queryTrimmed.startsWith('SELECT') || queryTrimmed.startsWith('WITH') || queryTrimmed.startsWith('PRAGMA')) {
-      const rows = await queryAll(query);
-      if (rows.length === 0) {
+    const result = await pool.query(query);
+    if (queryTrimmed.startsWith('SELECT') || queryTrimmed.startsWith('WITH') || queryTrimmed.startsWith('SHOW')) {
+      if (result.rows.length === 0) {
         return res.json({ type: 'select', message: 'Query executed successfully, but returned 0 rows.', headers: [], rows: [] });
       }
-      const headers = Object.keys(rows[0]);
-      res.json({ type: 'select', headers, rows });
+      const headers = Object.keys(result.rows[0]);
+      res.json({ type: 'select', headers, rows: result.rows });
     } else {
-      const result = await queryRun(query);
       res.json({
         type: 'modify',
         message: `Query executed successfully.`,
-        affectedRows: result.changes,
-        lastID: result.lastID
+        affectedRows: result.rowCount,
+        lastID: null // PostgreSQL doesn't expose lastID this way for free-form queries
       });
     }
   } catch (err) {
