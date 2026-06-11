@@ -256,8 +256,18 @@
         <div class="transactions-layout">
           <!-- Column 1: Transaction Panel -->
           <div class="trans-forms-column">
+            <!-- Sub tabs to toggle between Sale and Purchase -->
+            <div class="sub-tabs-container">
+              <button class="sub-tab-btn active" data-subtab="sale">
+                <i class="fa-solid fa-cart-shopping"></i> Process Sale
+              </button>
+              <button class="sub-tab-btn" data-subtab="purchase">
+                <i class="fa-solid fa-truck"></i> Process Purchase
+              </button>
+            </div>
+
             <!-- SALE TRANSACTION -->
-            <div class="card trans-card">
+            <div class="card trans-card sub-tab-pane active" id="subtab-pane-sale">
               <div class="card-header">
                 <h3><i class="fa-solid fa-cart-shopping"></i> Process Sale</h3>
               </div>
@@ -316,6 +326,86 @@
                 </div>
                 <button type="button" id="complete-sale-btn" class="btn btn-accent btn-full mt-3" disabled>
                   <i class="fa-solid fa-circle-check"></i> Complete & Record Sale
+                </button>
+              </div>
+            </div>
+
+            <!-- PURCHASE TRANSACTION -->
+            <div class="card trans-card sub-tab-pane" id="subtab-pane-purchase" style="display: none;">
+              <div class="card-header">
+                <h3><i class="fa-solid fa-truck"></i> Process Purchase</h3>
+              </div>
+              <form id="purchase-form" class="form-container">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>Select Supplier</label>
+                    <select id="purchase-sup-select" required>
+                      <option value="">-- Choose Supplier --</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>Select Medicine</label>
+                    <select id="purchase-med-select" required>
+                      <option value="">-- Choose Medicine --</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>Batch Number</label>
+                    <input type="text" id="purchase-batch-num" required placeholder="e.g. BATCH-2026-X1">
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>Mfg. Date (Optional)</label>
+                    <input type="date" id="purchase-mfg-date">
+                  </div>
+                  <div class="form-group">
+                    <label>Expiry Date</label>
+                    <input type="date" id="purchase-exp-date" required>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>Unit Price (₹)</label>
+                    <input type="number" step="0.01" id="purchase-price" min="0.01" required placeholder="0.00">
+                  </div>
+                  <div class="form-group">
+                    <label>Quantity</label>
+                    <input type="number" id="purchase-qty" min="1" required placeholder="Enter qty">
+                  </div>
+                </div>
+                <button type="button" id="add-to-purchase-cart-btn" class="btn btn-primary btn-full">
+                  <i class="fa-solid fa-plus"></i> Add Item
+                </button>
+              </form>
+
+              <!-- Purchase Cart list -->
+              <div class="cart-section mt-4">
+                <h4>Purchase Cart</h4>
+                <div class="cart-table-wrapper">
+                  <table class="data-table-simple" id="purchase-cart-table">
+                    <thead>
+                      <tr>
+                        <th>Item (Batch)</th>
+                        <th>Qty</th>
+                        <th>Price</th>
+                        <th>Subtotal</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <!-- Purchase Cart items -->
+                    </tbody>
+                  </table>
+                </div>
+                <div class="cart-total-footer">
+                  <span>Grand Total:</span>
+                  <strong id="purchase-cart-total-val">₹0.00</strong>
+                </div>
+                <button type="button" id="complete-purchase-btn" class="btn btn-accent btn-full mt-3" disabled>
+                  <i class="fa-solid fa-circle-check"></i> Complete & Record Purchase
                 </button>
               </div>
             </div>

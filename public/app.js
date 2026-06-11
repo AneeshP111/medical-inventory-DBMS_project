@@ -20,11 +20,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Scan expiry button
   document.getElementById('scan-expiry-btn').addEventListener('click', runExpiryScan);
+
+  // Initialize sub-tabs in Transactions tab
+  setupSubTabs();
 });
 
 // In-Memory state
 let selectedMedicineId = null;
 let saleCart = [];
+let purchaseCart = [];
 let availableMedicines = [];
 let activeBatches = [];
 
@@ -579,6 +583,10 @@ function openArchiveModalDirect(batchId, quantity) {
 // ==========================================
 async function loadTransactionsData() {
   try {
+    // Populate dropdowns for Purchase Processing
+    populateSuppliersDropdown('purchase-sup-select');
+    populateMedicinesDropdown('purchase-med-select');
+
     // 1. Fill dropdown for Sale Processing
     const list = await apiFetch('/api/medicines');
     const select = document.getElementById('sale-med-select');
@@ -753,6 +761,152 @@ document.getElementById('complete-sale-btn').addEventListener('click', async () 
     // Refresh forms and histories
     loadTransactionsData();
     loadMedicinesList();
+
+  } catch (err) {
+    console.error(err);
+  }
+});
+
+// ==========================================
+// TRANSACTIONS: PROCESS PURCHASE LOGIC
+// ==========================================
+
+// --- Sub Tab Switcher ---
+function setupSubTabs() {
+  const subTabBtns = document.querySelectorAll('.sub-tab-btn');
+  subTabBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      subTabBtns.forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.sub-tab-pane').forEach(p => {
+        p.classList.remove('active');
+        p.style.display = 'none';
+      });
+
+      btn.classList.add('active');
+      const target = btn.getAttribute('data-subtab');
+      const targetPane = document.getElementById(`subtab-pane-${target}`);
+      if (targetPane) {
+        targetPane.classList.add('active');
+        targetPane.style.display = 'block';
+      }
+    });
+  });
+}
+
+// --- Purchase Cart Management ---
+document.getElementById('add-to-purchase-cart-btn').addEventListener('click', () => {
+  const medSelect = document.getElementById('purchase-med-select');
+  const batchNumInput = document.getElementById('purchase-batch-num');
+  const mfgDateInput = document.getElementById('purchase-mfg-date');
+  const expDateInput = document.getElementById('purchase-exp-date');
+  const priceInput = document.getElementById('purchase-price');
+  const qtyInput = document.getElementById('purchase-qty');
+
+  const medicineId = medSelect.value;
+  const batchNumber = batchNumInput.value.trim();
+  const manufacturingDate = mfgDateInput.value;
+  const expiryDate = expDateInput.value;
+  const price = parseFloat(priceInput.value);
+  const quantity = parseInt(qtyInput.value);
+
+  if (!medicineId || !batchNumber || !expiryDate || isNaN(price) || isNaN(quantity) || quantity <= 0 || price <= 0) {
+    showToast('Please fill all required item details with valid values.', 'error');
+    return;
+  }
+
+  const medicineName = medSelect.options[medSelect.selectedIndex].text.split(' (')[0];
+
+  const existingItem = purchaseCart.find(x => x.medicineId === medicineId && x.batchNumber === batchNumber);
+  if (existingItem) {
+    existingItem.quantity += quantity;
+  } else {
+    purchaseCart.push({
+      medicineId,
+      medicineName,
+      batchNumber,
+      manufacturingDate,
+      expiryDate,
+      quantity,
+      price
+    });
+  }
+
+  // Reset item inputs, keep supplier selected
+  batchNumInput.value = '';
+  mfgDateInput.value = '';
+  expDateInput.value = '';
+  priceInput.value = '';
+  qtyInput.value = '';
+
+  updatePurchaseCartUI();
+});
+
+function updatePurchaseCartUI() {
+  const tbody = document.querySelector('#purchase-cart-table tbody');
+  tbody.innerHTML = '';
+  let grandTotal = 0;
+
+  purchaseCart.forEach((item, index) => {
+    const subtotal = item.quantity * item.price;
+    grandTotal += subtotal;
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${escapeHtml(item.medicineName)} (${escapeHtml(item.batchNumber)})</td>
+      <td>${item.quantity}</td>
+      <td>₹${item.price.toFixed(2)}</td>
+      <td>₹${subtotal.toFixed(2)}</td>
+      <td><button type="button" class="btn-remove-cart" onclick="removeFromPurchaseCart(${index})"><i class="fa-solid fa-trash"></i></button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  document.getElementById('purchase-cart-total-val').textContent = `₹${grandTotal.toFixed(2)}`;
+  document.getElementById('complete-purchase-btn').disabled = (purchaseCart.length === 0);
+}
+
+function removeFromPurchaseCart(index) {
+  purchaseCart.splice(index, 1);
+  updatePurchaseCartUI();
+}
+
+document.getElementById('complete-purchase-btn').addEventListener('click', async () => {
+  if (purchaseCart.length === 0) return;
+  const supplierSelect = document.getElementById('purchase-sup-select');
+  const supplierId = supplierSelect.value;
+
+  if (!supplierId) {
+    showToast('Please select a supplier.', 'error');
+    return;
+  }
+
+  try {
+    const payload = {
+      supplierId: parseInt(supplierId),
+      items: purchaseCart.map(c => ({
+        medicineId: parseInt(c.medicineId),
+        batchNumber: c.batchNumber,
+        manufacturingDate: c.manufacturingDate || null,
+        expiryDate: c.expiryDate,
+        quantity: c.quantity,
+        price: c.price
+      }))
+    };
+
+    const res = await apiFetch('/api/transactions/purchase', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    showToast(`Purchase #${res.purchaseId} completed successfully! Total: ₹${res.totalAmount.toFixed(2)}`, 'success');
+    purchaseCart = [];
+    updatePurchaseCartUI();
+    supplierSelect.value = '';
+
+    // Refresh views & histories
+    loadTransactionsData();
+    loadMedicinesList();
+    loadDashboardData();
 
   } catch (err) {
     console.error(err);
